@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Brain.js Stock Predictor (Apple Inc.)</title>
+  <script src="https://cdn.jsdelivr.net/npm/brain.js"></script>
+</head>
+<body>
+  <h2>Stock Price Predictor (Apple Inc.)</h2>
+  <div style="margin-bottom: 1em;">
+    <button id="predictBtn">Predict Next Day</button>
+    <button id="retrainBtn">Retrain Model</button>
+    <button id="toggleRawBtn">Show Raw Data</button>
+  </div>
+  <div id="output">Loading...</div>
+  <div id="rawData" style="display:none; margin-top:1em; background:#f9f9f9; border:1px solid #ccc; padding:10px; max-height:200px; overflow:auto;"></div>
+
+  <script>
+    const API_KEY = "1BHHFDOZTU0UQZER"; // Alpha Vantage API Key
+    let stockDataCache = null;
+    let net = null;
+    let normalizedCache = null;
+    let denormalizeCache = null;
+
+    async function getStockData() {
+      if (stockDataCache) return stockDataCache;
+      const res = await fetch(`https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=AAPL&apikey=${API_KEY}`);
+      const data = await res.json();
+      const timeSeries = data["Time Series (Daily)"];
+      const prices = Object.values(timeSeries).map(day => parseFloat(day["4. close"]));
+      stockDataCache = prices.reverse().slice(-30);
+      return stockDataCache;
+    }
+
+    function normalizeData(data) {
+      const min = Math.min(...data);
+      const max = Math.max(...data);
+      const normalize = (v) => (v - min) / (max - min);
+      const denormalize = (v) => v * (max - min) + min;
+      return { normalized: data.map(normalize), denormalize };
+    }
+
+    async function trainModel() {
+      const stockData = await getStockData();
+      const { normalized, denormalize } = normalizeData(stockData);
+      normalizedCache = normalized;
+      denormalizeCache = denormalize;
+      const trainingData = [];
+      for (let i = 0; i < normalized.length - 3; i++) {
+        trainingData.push({
+          input: [normalized[i], normalized[i + 1], normalized[i + 2]],
+          output: [normalized[i + 3]]
+        });
+      }
+      net = new brain.NeuralNetwork({ hiddenLayers: [5, 3] });
+      net.train(trainingData, { iterations: 2000, errorThresh: 0.005 });
+    }
+
+    function predictNextDay() {
+      if (!net || !normalizedCache || !denormalizeCache) {
+        document.getElementById('output').innerHTML = '<span style="color:red;">Model not trained yet.</span>';
+        return;
+      }
+      const lastThreeDays = normalizedCache.slice(-3);
+      const output = net.run(lastThreeDays);
+      const predictedPrice = denormalizeCache(output[0]);
+      const lastPrice = stockDataCache[stockDataCache.length - 1];
+      const percentChange = ((predictedPrice - lastPrice) / lastPrice) * 100;
+      document.getElementById('output').innerHTML = `
+        <p><b>Last 3 days:</b> ${stockDataCache.slice(-3).join(', ')}</p>
+        <p><b>Predicted next day price:</b> ${predictedPrice.toFixed(2)} USD</p>
+        <p><b>Predicted change:</b> ${percentChange.toFixed(2)}%</p>
+      `;
+    }
+
+    async function retrainAndPredict() {
+      document.getElementById('output').innerHTML = 'Training...';
+      await trainModel();
+      predictNextDay();
+    }
+
+    async function showRawData() {
+      const stockData = await getStockData();
+      document.getElementById('rawData').innerText = stockData.join(', ');
+    }
+
+    // Button event listeners
+    document.getElementById('predictBtn').onclick = () => {
+      predictNextDay();
+    };
+    document.getElementById('retrainBtn').onclick = () => {
+      retrainAndPredict();
+    };
+    document.getElementById('toggleRawBtn').onclick = async function() {
+      const rawDiv = document.getElementById('rawData');
+      if (rawDiv.style.display === 'none') {
+        await showRawData();
+        rawDiv.style.display = 'block';
+        this.innerText = 'Hide Raw Data';
+      } else {
+        rawDiv.style.display = 'none';
+        this.innerText = 'Show Raw Data';
+      }
+    };
+
+    // Initial load
+    retrainAndPredict();
+  </script>
+</body>
+</html>
